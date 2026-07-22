@@ -1,0 +1,797 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Indian Airspace — Airport Distance Map</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg: #080f1c;
+    --bg-grid: #0d1730;
+    --panel: #101b2e;
+    --panel-alt: #142238;
+    --line: #223451;
+    --line-soft: #1a2a44;
+    --text: #e8eef7;
+    --muted: #7d8ca9;
+    --amber: #f2a33c;
+    --amber-dim: #a97127;
+    --cyan: #52dcd4;
+    --cyan-dim: #2c7d78;
+    --radius: 10px;
+    --mono: 'JetBrains Mono', monospace;
+    --display: 'Rajdhani', sans-serif;
+    --body: 'Inter', sans-serif;
+  }
+
+  *{ box-sizing: border-box; }
+
+  html, body{
+    margin:0; padding:0;
+    background: radial-gradient(ellipse at 20% -10%, #14213b 0%, var(--bg) 55%);
+    color: var(--text);
+    font-family: var(--body);
+    min-height: 100vh;
+  }
+
+  ::selection{ background: var(--amber); color: #1a1000; }
+
+  .scanline-overlay{
+    position: fixed; inset:0; pointer-events:none; z-index: 50;
+    background: repeating-linear-gradient(180deg, rgba(255,255,255,0.012) 0px, rgba(255,255,255,0.012) 1px, transparent 1px, transparent 3px);
+    mix-blend-mode: overlay;
+  }
+
+  .wrap{
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 28px 20px 60px;
+  }
+
+  header.top{
+    display:flex; justify-content: space-between; align-items: flex-end;
+    flex-wrap: wrap; gap: 14px;
+    border-bottom: 1px solid var(--line);
+    padding-bottom: 18px;
+    margin-bottom: 26px;
+  }
+
+  .brand-eyebrow{
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.28em;
+    color: var(--cyan);
+    text-transform: uppercase;
+    display:flex; align-items:center; gap:8px;
+  }
+  .brand-eyebrow .dot{
+    width:6px; height:6px; border-radius:50%; background: var(--amber);
+    box-shadow: 0 0 8px var(--amber);
+    animation: pulse-dot 2.2s ease-in-out infinite;
+  }
+  @keyframes pulse-dot{ 0%,100%{opacity:1;} 50%{opacity:0.25;} }
+
+  h1{
+    font-family: var(--display);
+    font-weight: 700;
+    font-size: clamp(28px, 4.4vw, 44px);
+    letter-spacing: 0.01em;
+    margin: 6px 0 0;
+    line-height: 1.05;
+  }
+  h1 span{ color: var(--amber); }
+
+  .top-meta{
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--muted);
+    text-align: right;
+    line-height: 1.6;
+  }
+  .top-meta b{ color: var(--text); font-weight: 500; }
+
+  .grid{
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(300px, 1fr);
+    gap: 22px;
+    align-items: start;
+  }
+  @media (max-width: 900px){
+    .grid{ grid-template-columns: 1fr; }
+  }
+
+  .card{
+    background: linear-gradient(180deg, var(--panel), var(--panel-alt));
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    position: relative;
+    overflow: hidden;
+  }
+
+  .card::before{
+    content:'';
+    position:absolute; inset:0;
+    background-image:
+      linear-gradient(var(--line-soft) 1px, transparent 1px),
+      linear-gradient(90deg, var(--line-soft) 1px, transparent 1px);
+    background-size: 34px 34px;
+    opacity: 0.35;
+    pointer-events:none;
+  }
+
+  .map-card{
+    min-height: 560px;
+    display:flex;
+    flex-direction: column;
+  }
+
+  .map-card .card-head{
+    display:flex; justify-content: space-between; align-items:center;
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--line);
+    position: relative; z-index: 2;
+  }
+  .card-head .label{
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.16em;
+    color: var(--muted);
+    text-transform: uppercase;
+  }
+  .legend{
+    display:flex; gap:14px; font-family: var(--mono); font-size: 11px; color: var(--muted);
+  }
+  .legend span{ display:flex; align-items:center; gap:6px; }
+  .legend i{ width:8px; height:8px; border-radius:50%; display:inline-block; }
+
+  .map-stage{
+    position: relative;
+    flex: 1;
+    display:flex; align-items:center; justify-content:center;
+    padding: 6px 10px 14px;
+  }
+
+  .radar-sweep{
+    position:absolute;
+    width: 640px; height:640px;
+    max-width: 92%;
+    aspect-ratio: 1/1;
+    border-radius: 50%;
+    background: conic-gradient(from 0deg, rgba(82,220,212,0.16), transparent 22%, transparent 100%);
+    animation: spin 7s linear infinite;
+    mix-blend-mode: screen;
+    pointer-events:none;
+    z-index: 1;
+  }
+  @keyframes spin{ to{ transform: rotate(360deg); } }
+
+  svg.india-map{
+    position: relative; z-index: 2;
+    width: 100%;
+    max-width: 560px;
+    height: auto;
+    display:block;
+    filter: drop-shadow(0 0 24px rgba(82,220,212,0.05));
+  }
+
+  .india-landmass{
+    fill: rgba(30, 48, 76, 0.55);
+    stroke: var(--cyan-dim);
+    stroke-width: 1.4;
+  }
+
+  .airport-dot{ cursor: pointer; }
+  .airport-dot circle.core{
+    fill: var(--muted);
+    stroke: rgba(0,0,0,0.4);
+    stroke-width: 0.6;
+    transition: fill 0.2s ease, r 0.2s ease;
+  }
+  .airport-dot circle.ring{
+    fill: none;
+    stroke: var(--muted);
+    stroke-width: 0.6;
+    opacity: 0.35;
+  }
+  .airport-dot:hover circle.core{ fill: var(--cyan); }
+  .airport-dot.active circle.core{ fill: var(--amber); r: 4.4; }
+  .airport-dot.active circle.ring{ stroke: var(--amber); opacity: 0.9; }
+  .airport-dot.active .pulse{
+    animation: ping 1.6s ease-out infinite;
+  }
+  @keyframes ping{
+    0%{ r: 4; opacity: 0.7; }
+    100%{ r: 15; opacity: 0; }
+  }
+
+  .airport-label{
+    font-family: var(--mono);
+    font-size: 6.4px;
+    fill: var(--muted);
+    pointer-events: none;
+  }
+  .airport-dot.active .airport-label{ fill: var(--amber); font-weight: 700; }
+
+  .route-arc{
+    fill:none;
+    stroke: var(--amber);
+    stroke-width: 1.6;
+    stroke-linecap: round;
+    filter: drop-shadow(0 0 4px rgba(242,163,60,0.6));
+  }
+
+  .plane-icon{
+    font-size: 11px;
+    fill: var(--amber);
+    transform-origin: center;
+  }
+
+  .map-caption{
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--muted);
+    text-align:center;
+    padding: 0 14px 14px;
+    position: relative; z-index: 2;
+  }
+
+  /* ---- control panel ---- */
+  .panel{
+    display:flex; flex-direction: column;
+    gap: 16px;
+  }
+  .panel .card{ padding: 18px; position:relative; z-index:2; }
+
+  .field-row{
+    display:flex; align-items:center; gap: 10px;
+  }
+  .field{
+    flex:1; display:flex; flex-direction:column; gap:6px;
+  }
+  .field label{
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.14em;
+    color: var(--muted);
+    text-transform: uppercase;
+  }
+  select{
+    appearance: none;
+    background: var(--bg-grid);
+    border: 1px solid var(--line);
+    color: var(--text);
+    font-family: var(--body);
+    font-size: 14px;
+    font-weight: 500;
+    padding: 10px 34px 10px 12px;
+    border-radius: 6px;
+    cursor: pointer;
+    background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+    background-position: calc(100% - 16px) center, calc(100% - 11px) center;
+    background-size: 5px 5px, 5px 5px;
+    background-repeat: no-repeat;
+    transition: border-color 0.15s ease;
+  }
+  select:focus-visible{ outline: 2px solid var(--cyan); outline-offset: 1px; }
+  select:hover{ border-color: var(--cyan-dim); }
+
+  .swap-btn{
+    width: 36px; height:36px;
+    margin-top: 18px;
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    background: var(--bg-grid);
+    color: var(--cyan);
+    font-size: 16px;
+    display:flex; align-items:center; justify-content:center;
+    cursor:pointer;
+    flex-shrink:0;
+    transition: transform 0.2s ease, border-color 0.15s ease;
+  }
+  .swap-btn:hover{ border-color: var(--cyan); }
+  .swap-btn:active{ transform: rotate(180deg); }
+  .swap-btn:focus-visible{ outline: 2px solid var(--cyan); }
+
+  .chips{
+    display:flex; flex-wrap: wrap; gap: 8px;
+    margin-top: 4px;
+  }
+  .chip{
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--muted);
+    background: var(--bg-grid);
+    border: 1px solid var(--line);
+    border-radius: 20px;
+    padding: 5px 12px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .chip:hover{ color: var(--cyan); border-color: var(--cyan-dim); }
+  .chip:focus-visible{ outline: 2px solid var(--cyan); }
+
+  .readout-card{
+    padding: 0 !important;
+  }
+  .readout-head{
+    display:flex; justify-content: space-between; align-items:center;
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--line);
+  }
+  .unit-toggle{
+    display:flex; border: 1px solid var(--line); border-radius: 6px; overflow:hidden;
+    font-family: var(--mono); font-size: 10px;
+  }
+  .unit-toggle button{
+    background: transparent; border:none; color: var(--muted);
+    padding: 5px 10px; cursor:pointer;
+  }
+  .unit-toggle button.active{ background: var(--amber); color: #1a1000; font-weight:700; }
+
+  .readout-body{
+    padding: 18px;
+    display:grid;
+    grid-template-columns: 1fr auto;
+    gap: 18px;
+    align-items:center;
+  }
+
+  .stat{
+    margin-bottom: 14px;
+  }
+  .stat:last-child{ margin-bottom:0; }
+  .stat .k{
+    font-family: var(--mono); font-size: 10px; letter-spacing: 0.14em;
+    color: var(--muted); text-transform: uppercase; margin-bottom: 2px;
+  }
+  .stat .v{
+    font-family: var(--mono); font-size: 24px; font-weight: 700; color: var(--text);
+  }
+  .stat .v small{ font-size: 13px; color: var(--muted); font-weight:400; margin-left:4px; }
+  .stat.dim .v{ color: var(--cyan); font-size: 18px; }
+
+  .compass{
+    width: 108px; height: 108px;
+    position: relative;
+    flex-shrink:0;
+  }
+  .compass svg{ width:100%; height:100%; }
+  .compass .needle{
+    transform-origin: 54px 54px;
+    transition: transform 0.6s cubic-bezier(.2,.8,.2,1);
+  }
+  .compass .tick{ stroke: var(--line); stroke-width: 1; }
+  .compass .dir{ font-family: var(--mono); font-size: 8px; fill: var(--muted); }
+
+  .empty-state{
+    padding: 26px 18px;
+    text-align:center;
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: 12px;
+    line-height:1.7;
+  }
+  .empty-state b{ color: var(--cyan); }
+
+  footer.foot{
+    margin-top: 24px;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--muted);
+    text-align:center;
+    letter-spacing: 0.04em;
+  }
+
+  @media (prefers-reduced-motion: reduce){
+    .radar-sweep{ animation: none; }
+    .pulse{ animation: none; }
+    .swap-btn:active{ transform:none; }
+  }
+</style>
+</head>
+<body>
+<div class="scanline-overlay"></div>
+<div class="wrap">
+
+  <header class="top">
+    <div>
+      <div class="brand-eyebrow"><span class="dot"></span> AIRSPACE MONITOR &nbsp;/&nbsp; SECTOR: SOUTH ASIA</div>
+      <h1>Indian Airport <span>Distance</span> Map</h1>
+    </div>
+    <div class="top-meta">
+      <div>GREAT-CIRCLE DISTANCE &amp; BEARING</div>
+      <div>NODES TRACKED: <b id="nodeCount">--</b></div>
+    </div>
+  </header>
+
+  <div class="grid">
+
+    <!-- MAP -->
+    <div class="card map-card">
+      <div class="card-head">
+        <div class="label"> Created By Mohammed Sayyed / all rights reserved Ⓜ</div>
+        <div class="legend">
+          <span><i style="background:var(--muted)"></i>Airport</span>
+          <span><i style="background:var(--amber)"></i>Selected</span>
+        </div>
+      </div>
+      <div class="map-stage">
+        <div class="radar-sweep"></div>
+        <svg class="india-map" viewBox="0 0 620 700" xmlns="http://www.w3.org/2000/svg">
+          <path id="indiaOutline" class="india-landmass" d=""></path>
+          <path id="routeArc" class="route-arc" d="" style="display:none;"></path>
+          <text id="planeGlyph" class="plane-icon" style="display:none;">✈</text>
+          <g id="airportLayer"></g>
+        </svg>
+      </div>
+      <div class="map-caption">Coastline is a stylised approximation for visual reference, not for navigation.</div>
+    </div>
+
+    <!-- CONTROLS -->
+    <div class="panel">
+      <div class="card">
+        <div class="field-row">
+          <div class="field">
+            <label for="fromSelect">From</label>
+            <select id="fromSelect"></select>
+          </div>
+          <button class="swap-btn" id="swapBtn" title="Swap airports" aria-label="Swap airports">⇄</button>
+          <div class="field">
+            <label for="toSelect">To</label>
+            <select id="toSelect"></select>
+          </div>
+        </div>
+
+        <div class="chips" id="quickChips"></div>
+      </div>
+
+      <div class="card readout-card">
+        <div class="readout-head">
+          <div class="label" style="font-family:var(--mono); font-size:11px; color:var(--muted); letter-spacing:0.14em; text-transform:uppercase;">Route readout</div>
+          <div class="unit-toggle">
+            <button id="unitKm" class="active">KM</button>
+            <button id="unitMi">MI</button>
+          </div>
+        </div>
+
+        <div id="readoutBody">
+          <div class="empty-state">Select two different airports to plot the route.<br>Try a <b>quick route</b> below the selectors.</div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <footer class="foot">DATA: APPROX. AIRPORT REFERENCE COORDINATES · DISTANCE VIA HAVERSINE GREAT-CIRCLE FORMULA · FOR ILLUSTRATIVE USE</footer>
+</div>
+
+<script>
+(function(){
+
+  // ---------- data ----------
+  const AIRPORTS = [
+    {code:'DEL', city:'Delhi', lat:28.5665, lon:77.1031},
+    {code:'BOM', city:'Mumbai', lat:19.0887, lon:72.8679},
+    {code:'BLR', city:'Bengaluru', lat:13.1986, lon:77.7066},
+    {code:'MAA', city:'Chennai', lat:12.9941, lon:80.1709},
+    {code:'CCU', city:'Kolkata', lat:22.6547, lon:88.4467},
+    {code:'HYD', city:'Hyderabad', lat:17.2403, lon:78.4294},
+    {code:'COK', city:'Kochi', lat:10.1520, lon:76.4019},
+    {code:'AMD', city:'Ahmedabad', lat:23.0772, lon:72.6347},
+    {code:'GOI', city:'Goa', lat:15.3808, lon:73.8314},
+    {code:'PNQ', city:'Pune', lat:18.5820, lon:73.9197},
+    {code:'JAI', city:'Jaipur', lat:26.8242, lon:75.8122},
+    {code:'LKO', city:'Lucknow', lat:26.7606, lon:80.8893},
+    {code:'GAU', city:'Guwahati', lat:26.1061, lon:91.5859},
+    {code:'PAT', city:'Patna', lat:25.5913, lon:85.0879},
+    {code:'IXC', city:'Chandigarh', lat:30.6735, lon:76.7885},
+    {code:'SXR', city:'Srinagar', lat:33.9871, lon:74.7742},
+    {code:'BBI', city:'Bhubaneswar', lat:20.2444, lon:85.8178},
+    {code:'NAG', city:'Nagpur', lat:21.0922, lon:79.0472},
+    {code:'IXJ', city:'Jammu', lat:32.6891, lon:74.8374},
+    {code:'TRV', city:'Thiruvananthapuram', lat:8.4821, lon:76.9200},
+    {code:'VNS', city:'Varanasi', lat:25.4524, lon:82.8593},
+    {code:'IXR', city:'Ranchi', lat:23.3143, lon:85.3217},
+    {code:'ATQ', city:'Amritsar', lat:31.7096, lon:74.7973},
+    {code:'IMF', city:'Imphal', lat:24.7600, lon:93.8967},
+    {code:'IXM', city:'Madurai', lat:9.8345, lon:78.0934},
+    {code:'IXE', city:'Mangalore', lat:12.9613, lon:74.8900},
+    {code:'IDR', city:'Indore', lat:22.7217, lon:75.8011},
+    {code:'RPR', city:'Raipur', lat:21.1804, lon:81.7388}
+  ];
+
+  const QUICK_ROUTES = [
+    ['DEL','BOM'], ['DEL','BLR'], ['BOM','MAA'], ['CCU','BLR'],
+    ['DEL','GAU'], ['BOM','TRV'], ['DEL','TRV'], ['CCU','MAA']
+  ];
+
+  // real India boundary coordinates [lat, lon] (simplified from public country-boundary data)
+  const OUTLINE = [
+    [35.494,77.837],[34.322,78.912],[33.506,78.811],[32.994,79.209],[32.484,79.176],
+    [32.618,78.458],[31.516,78.739],[30.883,79.721],[30.183,81.111],[29.73,80.477],
+    [28.794,80.088],[28.416,81.057],[27.925,82.0],[27.365,83.304],[27.235,84.675],
+    [26.726,85.252],[26.631,86.024],[26.398,87.227],[26.415,88.06],[26.81,88.175],
+    [27.446,88.043],[27.877,88.12],[28.087,88.73],[27.299,88.814],[27.099,88.836],
+    [26.719,89.745],[26.876,90.373],[26.809,91.218],[26.838,92.033],[27.453,92.104],
+    [27.772,91.697],[27.897,92.503],[28.641,93.413],[29.277,94.566],[29.032,95.405],
+    [29.453,96.118],[28.831,96.587],[28.411,96.249],[28.262,97.327],[27.883,97.403],
+    [27.699,97.052],[27.084,97.134],[27.265,96.419],[26.574,95.125],[26.001,95.155],
+    [25.162,94.603],[24.675,94.553],[23.851,94.107],[24.079,93.325],[23.044,93.286],
+    [22.703,93.06],[22.278,93.166],[22.041,92.673],[23.627,92.146],[23.624,91.87],
+    [22.985,91.706],[23.504,91.159],[24.073,91.468],[24.13,91.915],[24.977,92.376],
+    [25.147,91.8],[25.133,90.872],[25.27,89.921],[25.965,89.832],[26.014,89.355],
+    [26.447,88.563],[25.768,88.21],[25.239,88.932],[24.866,88.306],[24.502,88.084],
+    [24.234,88.7],[23.631,88.53],[22.879,88.876],[22.056,89.032],[21.691,88.889],
+    [21.703,88.208],[21.496,86.976],[20.743,87.033],[20.152,86.499],[19.479,85.06],
+    [18.302,83.941],[17.671,83.189],[17.017,82.193],[16.557,82.191],[16.31,81.693],
+    [15.952,80.792],[15.899,80.325],[15.136,80.025],[13.836,80.233],[13.006,80.286],
+    [12.056,79.863],[10.357,79.858],[10.309,79.341],[9.546,78.885],[9.217,79.19],
+    [8.933,78.278],[8.253,77.941],[7.966,77.54],[8.899,76.593],[10.3,76.13],
+    [11.308,75.746],[11.781,75.396],[12.742,74.865],[13.993,74.617],[14.617,74.444],
+    [15.991,73.534],[17.929,73.12],[19.208,72.821],[20.42,72.824],[21.356,72.631],
+    [20.757,71.175],[20.877,70.47],[22.089,69.164],[22.451,69.645],[22.843,69.35],
+    [23.692,68.177],[24.359,68.843],[24.357,71.043],[25.215,70.845],[25.722,70.283],
+    [26.492,70.169],[26.941,69.514],[27.989,70.616],[27.913,71.778],[28.962,72.824],
+    [29.976,73.451],[30.98,74.421],[31.693,74.406],[32.271,75.259],[32.765,74.452],
+    [33.441,74.104],[34.318,73.75],[34.749,74.24],[34.505,75.757],[34.654,76.872]
+  ];
+
+  // ---------- projection ----------
+  const LON_CENTER = 82.8, LAT_CENTER = 22.4, SCALE = 9.7;
+  const CX = 300, CY = 380;
+  function project(lat, lon){
+    const x = CX + (lon - LON_CENTER) * SCALE * Math.cos(LAT_CENTER * Math.PI/180);
+    const y = CY - (lat - LAT_CENTER) * SCALE;
+    return [x,y];
+  }
+
+  // ---------- geo math ----------
+  function toRad(d){ return d * Math.PI / 180; }
+  function toDeg(r){ return r * 180 / Math.PI; }
+  function haversineKm(a, b){
+    const R = 6371;
+    const dLat = toRad(b.lat - a.lat);
+    const dLon = toRad(b.lon - a.lon);
+    const h = Math.sin(dLat/2)**2 + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLon/2)**2;
+    return R * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1-h));
+  }
+  function bearingDeg(a, b){
+    const y = Math.sin(toRad(b.lon-a.lon)) * Math.cos(toRad(b.lat));
+    const x = Math.cos(toRad(a.lat)) * Math.sin(toRad(b.lat)) - Math.sin(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.cos(toRad(b.lon-a.lon));
+    return (toDeg(Math.atan2(y,x)) + 360) % 360;
+  }
+
+  // ---------- outline path (precise polygon from real boundary coordinates) ----------
+  function polygonPath(points){
+    let d = `M ${points[0][0].toFixed(2)},${points[0][1].toFixed(2)} `;
+    for(let i=1;i<points.length;i++){
+      d += `L ${points[i][0].toFixed(2)},${points[i][1].toFixed(2)} `;
+    }
+    return d + 'Z';
+  }
+
+  // ---------- build DOM: outline ----------
+  const projectedOutline = OUTLINE.map(([lat,lon]) => project(lat,lon));
+  document.getElementById('indiaOutline').setAttribute('d', polygonPath(projectedOutline));
+  document.getElementById('indiaOutline').setAttribute('stroke-linejoin', 'round');
+
+  // ---------- build DOM: airports ----------
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const layer = document.getElementById('airportLayer');
+  const dotRefs = {};
+
+  AIRPORTS.forEach(ap => {
+    const [x,y] = project(ap.lat, ap.lon);
+    ap.x = x; ap.y = y;
+
+    const g = document.createElementNS(svgNS, 'g');
+    g.setAttribute('class', 'airport-dot');
+    g.setAttribute('tabindex', '0');
+    g.setAttribute('role', 'button');
+    g.setAttribute('aria-label', ap.city + ' airport, ' + ap.code);
+
+    const ring = document.createElementNS(svgNS, 'circle');
+    ring.setAttribute('class', 'ring');
+    ring.setAttribute('cx', x); ring.setAttribute('cy', y); ring.setAttribute('r', 6);
+
+    const pulse = document.createElementNS(svgNS, 'circle');
+    pulse.setAttribute('class', 'pulse');
+    pulse.setAttribute('cx', x); pulse.setAttribute('cy', y); pulse.setAttribute('r', 4);
+    pulse.setAttribute('fill', 'none');
+    pulse.setAttribute('stroke', 'var(--amber)');
+    pulse.setAttribute('stroke-width', '1');
+
+    const core = document.createElementNS(svgNS, 'circle');
+    core.setAttribute('class', 'core');
+    core.setAttribute('cx', x); core.setAttribute('cy', y); core.setAttribute('r', 2.6);
+
+    const label = document.createElementNS(svgNS, 'text');
+    label.setAttribute('class', 'airport-label');
+    label.setAttribute('x', x + 6);
+    label.setAttribute('y', y - 5);
+    label.textContent = ap.code;
+
+    g.appendChild(pulse);
+    g.appendChild(ring);
+    g.appendChild(core);
+    g.appendChild(label);
+    layer.appendChild(g);
+
+    dotRefs[ap.code] = g;
+
+    function activate(){
+      if(!fromSelect.value){ fromSelect.value = ap.code; }
+      else if(fromSelect.value !== ap.code){ toSelect.value = ap.code; }
+      else { toSelect.value = ap.code === toSelect.value ? '' : toSelect.value; }
+      onSelectionChange();
+    }
+    g.addEventListener('click', activate);
+    g.addEventListener('keydown', e => { if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); activate(); } });
+  });
+
+  document.getElementById('nodeCount').textContent = AIRPORTS.length;
+
+  // ---------- selects ----------
+  const fromSelect = document.getElementById('fromSelect');
+  const toSelect = document.getElementById('toSelect');
+
+  function fillSelect(sel, placeholder){
+    const opt0 = document.createElement('option');
+    opt0.value = ''; opt0.textContent = placeholder;
+    sel.appendChild(opt0);
+    AIRPORTS.slice().sort((a,b)=>a.city.localeCompare(b.city)).forEach(ap=>{
+      const opt = document.createElement('option');
+      opt.value = ap.code;
+      opt.textContent = `${ap.city} (${ap.code})`;
+      sel.appendChild(opt);
+    });
+  }
+  fillSelect(fromSelect, 'Choose origin');
+  fillSelect(toSelect, 'Choose destination');
+
+  fromSelect.value = 'DEL';
+  toSelect.value = 'BOM';
+
+  fromSelect.addEventListener('change', onSelectionChange);
+  toSelect.addEventListener('change', onSelectionChange);
+
+  document.getElementById('swapBtn').addEventListener('click', () => {
+    const tmp = fromSelect.value;
+    fromSelect.value = toSelect.value;
+    toSelect.value = tmp;
+    onSelectionChange();
+  });
+
+  // ---------- quick chips ----------
+  const chipsWrap = document.getElementById('quickChips');
+  QUICK_ROUTES.forEach(([a,b]) => {
+    const apA = AIRPORTS.find(x=>x.code===a), apB = AIRPORTS.find(x=>x.code===b);
+    const chip = document.createElement('button');
+    chip.className = 'chip';
+    chip.textContent = `${a} → ${b}`;
+    chip.title = `${apA.city} to ${apB.city}`;
+    chip.addEventListener('click', () => {
+      fromSelect.value = a; toSelect.value = b; onSelectionChange();
+    });
+    chipsWrap.appendChild(chip);
+  });
+
+  // ---------- unit toggle ----------
+  let unit = 'km';
+  const unitKmBtn = document.getElementById('unitKm');
+  const unitMiBtn = document.getElementById('unitMi');
+  unitKmBtn.addEventListener('click', () => { unit='km'; unitKmBtn.classList.add('active'); unitMiBtn.classList.remove('active'); onSelectionChange(); });
+  unitMiBtn.addEventListener('click', () => { unit='mi'; unitMiBtn.classList.add('active'); unitKmBtn.classList.remove('active'); onSelectionChange(); });
+
+  // ---------- route drawing + readout ----------
+  const routeArc = document.getElementById('routeArc');
+  const planeGlyph = document.getElementById('planeGlyph');
+  const readoutBody = document.getElementById('readoutBody');
+  let rafId = null;
+
+  function clearActive(){
+    Object.values(dotRefs).forEach(g => g.classList.remove('active'));
+  }
+
+  function onSelectionChange(){
+    clearActive();
+    const fromCode = fromSelect.value, toCode = toSelect.value;
+
+    if(fromCode) dotRefs[fromCode].classList.add('active');
+    if(toCode) dotRefs[toCode].classList.add('active');
+
+    if(!fromCode || !toCode || fromCode === toCode){
+      routeArc.style.display = 'none';
+      planeGlyph.style.display = 'none';
+      if(rafId) cancelAnimationFrame(rafId);
+      readoutBody.innerHTML = `<div class="empty-state">Select two different airports to plot the route.<br>Try a <b>quick route</b> below the selectors.</div>`;
+      return;
+    }
+
+    const a = AIRPORTS.find(x=>x.code===fromCode);
+    const b = AIRPORTS.find(x=>x.code===toCode);
+
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const len = Math.sqrt(dx*dx + dy*dy);
+    const perpX = -dy / len, perpY = dx / len;
+    const bulge = Math.min(len * 0.22, 90);
+    const cx = (a.x + b.x)/2 + perpX * bulge;
+    const cy = (a.y + b.y)/2 + perpY * bulge;
+
+    const d = `M ${a.x},${a.y} Q ${cx},${cy} ${b.x},${b.y}`;
+    routeArc.setAttribute('d', d);
+    routeArc.style.display = '';
+
+    const totalLen = routeArc.getTotalLength();
+    routeArc.style.strokeDasharray = totalLen;
+    routeArc.style.strokeDashoffset = totalLen;
+    routeArc.getBoundingClientRect(); // force reflow
+    routeArc.style.transition = 'stroke-dashoffset 1.1s cubic-bezier(.2,.7,.2,1)';
+    routeArc.style.strokeDashoffset = '0';
+
+    planeGlyph.style.display = '';
+    if(rafId) cancelAnimationFrame(rafId);
+    const start = performance.now();
+    const duration = 1600;
+    function animatePlane(now){
+      const t = Math.min(1, (now - start) / duration);
+      const pt = routeArc.getPointAtLength(t * totalLen);
+      const pt2 = routeArc.getPointAtLength(Math.min(totalLen, t * totalLen + 1));
+      const angle = toDeg(Math.atan2(pt2.y - pt.y, pt2.x - pt.x));
+      planeGlyph.setAttribute('x', pt.x - 5);
+      planeGlyph.setAttribute('y', pt.y + 3);
+      planeGlyph.setAttribute('transform', `rotate(${angle + 90} ${pt.x} ${pt.y})`);
+      if(t < 1) rafId = requestAnimationFrame(animatePlane);
+    }
+    rafId = requestAnimationFrame(animatePlane);
+
+    // readout
+    const distKm = haversineKm(a, b);
+    const distDisplay = unit === 'km' ? distKm : distKm * 0.621371;
+    const brng = bearingDeg(a, b);
+    const cruiseHours = distKm / 800 + 0.5;
+    const hh = Math.floor(cruiseHours);
+    const mm = Math.round((cruiseHours - hh) * 60);
+
+    readoutBody.innerHTML = `
+      <div class="readout-body">
+        <div>
+          <div class="stat">
+            <div class="k">${a.city} (${a.code}) → ${b.city} (${b.code})</div>
+            <div class="v">${distDisplay.toFixed(0)}<small>${unit === 'km' ? 'km' : 'mi'}</small></div>
+          </div>
+          <div class="stat dim">
+            <div class="k">Est. flight time (cruise)</div>
+            <div class="v" style="font-size:16px;">${hh}h ${mm.toString().padStart(2,'0')}m</div>
+          </div>
+          <div class="stat dim">
+            <div class="k">Initial bearing</div>
+            <div class="v" style="font-size:16px;">${brng.toFixed(0)}°</div>
+          </div>
+        </div>
+        <div class="compass">
+          <svg viewBox="0 0 108 108">
+            <circle cx="54" cy="54" r="46" fill="none" stroke="var(--line)" stroke-width="1.5"/>
+            <circle cx="54" cy="54" r="34" fill="none" stroke="var(--line)" stroke-width="1"/>
+            <text class="dir" x="50" y="14" text-anchor="middle">N</text>
+            <text class="dir" x="50" y="102" text-anchor="middle">S</text>
+            <text class="dir" x="96" y="58" text-anchor="middle">E</text>
+            <text class="dir" x="8" y="58" text-anchor="middle">W</text>
+            <g class="needle" style="transform: rotate(${brng}deg)">
+              <line x1="54" y1="54" x2="54" y2="18" stroke="var(--amber)" stroke-width="2.4" stroke-linecap="round"/>
+              <line x1="54" y1="54" x2="54" y2="82" stroke="var(--muted)" stroke-width="1.6" stroke-linecap="round"/>
+              <circle cx="54" cy="54" r="3" fill="var(--amber)"/>
+            </g>
+          </svg>
+        </div>
+      </div>
+    `;
+  }
+
+  onSelectionChange();
+})();
+</script>
+</body>
+</html>
